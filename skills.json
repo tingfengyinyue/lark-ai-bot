@@ -1,0 +1,79 @@
+{
+  "skills": [
+    {
+      "name": "lark_calendar_agenda",
+      "description": "查询用户今天或指定日期的日程安排",
+      "parameters": {
+        "start": { "type": "string", "description": "查询日期，格式 YYYY-MM-DD，默认今天，可不填" }
+      },
+      "type": "command",
+      "command": "lark-cli calendar +agenda --start {start} --as user"
+    },
+    {
+      "name": "lark_calendar_create",
+      "description": "为用户创建一个新的日程/会议",
+      "parameters": {
+        "title": { "type": "string", "description": "日程标题" },
+        "start": { "type": "string", "description": "开始时间，格式 YYYY-MM-DD HH:MM" },
+        "end": { "type": "string", "description": "结束时间，格式 YYYY-MM-DD HH:MM" }
+      },
+      "type": "command",
+      "command": "lark-cli calendar +create --title '{title}' --start '{start}' --end '{end}' --as user"
+    },
+    {
+      "name": "lark_task_list",
+      "description": "查询用户的待办任务列表",
+      "parameters": {},
+      "type": "command",
+      "command": "lark-cli task +get-my-tasks --as user"
+    },
+    {
+      "name": "lark_task_create",
+      "description": "为用户创建一个新的待办任务",
+      "parameters": {
+        "title": { "type": "string", "description": "任务标题" },
+        "due": { "type": "string", "description": "截止日期 YYYY-MM-DD，可不填" }
+      },
+      "type": "command",
+      "command": "lark-cli task +create --title '{title}' --due '{due}' --as user"
+    },
+    {
+      "name": "lark_task_complete",
+      "description": "将一个待办任务标记为已完成",
+      "parameters": {
+        "task_id": { "type": "string", "description": "任务ID" }
+      },
+      "type": "command",
+      "command": "lark-cli task +complete --task-id {task_id} --as user"
+    },
+    {
+      "name": "lark_doc_search",
+      "description": "在飞书文档/知识库中搜索关键词",
+      "parameters": {
+        "query": { "type": "string", "description": "搜索关键词" }
+      },
+      "type": "command",
+      "command": "lark-cli docs +search --query '{query}' --as user"
+    },
+    {
+      "name": "web_search",
+      "description": "联网搜索实时信息，用于回答需要最新数据的问题",
+      "parameters": {
+        "query": { "type": "string", "description": "搜索关键词" }
+      },
+      "type": "builtin",
+      "builtin": "web_search"
+    },
+    {
+      "name": "run_code",
+      "description": "执行 Python 代码进行数学计算、数据处理或逻辑运算。代码必须用 print() 输出结果",
+      "parameters": {
+        "code": { "type": "string", "description": "要执行的 Python 代码" }
+      },
+      "type": "builtin",
+      "builtin": "code_exec"
+    }
+  ],
+  "mcp_servers": [
+  ]
+}
