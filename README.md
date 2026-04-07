@@ -118,6 +118,31 @@ python3 bot.py
 }
 ```
 
+## 每日 GitHub 推送
+
+每天定时推送 GitHub 热门项目推荐到飞书，数据来自 GitHub Trending + GitHub Search API，由 Claude AI 筛选总结。
+
+在 `skills.json` 中配置 `daily_push`：
+
+```json
+{
+  "daily_push": {
+    "enabled": true,
+    "time": "09:00",
+    "user_id": "ou_your_open_id_here",
+    "languages": ["python", "go", "typescript", "rust"],
+    "max_projects": 8
+  }
+}
+```
+
+- `user_id`: 你的飞书 open_id（发消息给 bot 后在 `memory/` 目录中可找到）
+- `languages`: 关注的编程语言（用于 Trending 过滤）
+- `max_projects`: 每次推荐的项目数量
+- `time`: 推送时间（HH:MM 格式）
+
+需要安装 [gh CLI](https://cli.github.com/) 并登录（`gh auth login`），用于搜索近期热门项目。
+
 ## 记忆系统
 
 - 每个用户独立存储在 `memory/<user_id>/` 目录

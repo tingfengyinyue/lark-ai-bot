@@ -75,5 +75,12 @@
     }
   ],
   "mcp_servers": [
-  ]
+  ],
+  "daily_push": {
+    "enabled": true,
+    "time": "09:00",
+    "user_id": "ou_707772d3ae6d51e019923a02104d5bc9",
+    "languages": ["python", "go", "typescript", "rust"],
+    "max_projects": 8
+  }
 }

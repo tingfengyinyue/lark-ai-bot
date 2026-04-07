@@ -11,6 +11,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -664,6 +666,185 @@ def handle_message(user_id, question, memory, skill_manager):
 
 
 # ============================================================
+# 每日 GitHub 推送
+# ============================================================
+
+_BROWSER_UA = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "text/html",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def fetch_github_trending(languages=None):
+    """抓取 GitHub Trending 页面，提取项目列表"""
+    urls = ["https://github.com/trending"]
+    if languages:
+        urls += [f"https://github.com/trending/{lang}?since=daily" for lang in languages[:3]]
+
+    seen = set()
+    results = []
+
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers=_BROWSER_UA)
+            resp = urllib.request.urlopen(req, timeout=15)
+            html = resp.read().decode("utf-8", errors="ignore")
+        except Exception as e:
+            log(f"  抓取 {url} 失败: {e}")
+            continue
+
+        articles = re.findall(r'<article class="Box-row">(.*?)</article>', html, re.DOTALL)
+        for art in articles:
+            m = re.search(r'<h2[^>]*>.*?<a[^>]*href="/([^"]+)"', art, re.DOTALL)
+            repo = m.group(1).strip() if m else None
+            if not repo or repo in seen:
+                continue
+            seen.add(repo)
+
+            m2 = re.search(r'<p class="col-9[^"]*">(.*?)</p>', art, re.DOTALL)
+            desc = html_mod.unescape(re.sub(r"<[^>]+>", "", m2.group(1)).strip()) if m2 else ""
+
+            m3 = re.search(r'([\d,]+)\s+stars today', art)
+            stars_today = m3.group(1) if m3 else ""
+
+            m4 = re.search(r'itemprop="programmingLanguage">(.*?)<', art)
+            lang = m4.group(1).strip() if m4 else ""
+
+            results.append({
+                "repo": repo,
+                "url": f"https://github.com/{repo}",
+                "description": desc[:200],
+                "language": lang,
+                "stars_today": stars_today,
+            })
+
+    return results
+
+
+def fetch_github_search():
+    """用 gh CLI 搜索近期高星项目"""
+    date_week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    cmd = (
+        f'gh search repos --created=">={date_week_ago}" --sort=stars --limit=20 '
+        f'--json name,owner,description,stargazersCount,language,url'
+    )
+    try:
+        result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            log(f"  gh search 失败: {result.stderr[:100]}")
+            return []
+        repos = json.loads(result.stdout)
+        return [
+            {
+                "repo": f"{r['owner']['login']}/{r['name']}",
+                "url": r["url"],
+                "description": (r.get("description") or "")[:200],
+                "language": r.get("language") or "",
+                "stars": r.get("stargazersCount", 0),
+            }
+            for r in repos
+        ]
+    except Exception as e:
+        log(f"  gh search 异常: {e}")
+        return []
+
+
+def generate_push_content(trending, search_results, max_projects=8):
+    """让 Claude 从采集数据中筛选并生成推荐内容"""
+    system_prompt = (
+        "你是一个技术资讯编辑，负责每天为开发者推荐有价值的 GitHub 项目。"
+        "请用简洁的中文输出，格式清晰易读。"
+    )
+    user_content = (
+        f"请从以下 GitHub 项目中挑选最有价值的 {max_projects} 个推荐给开发者。\n"
+        "优先选择：实用工具、创新项目、有学习价值的项目。去掉明显的垃圾/刷星项目。\n"
+        "按 markdown 格式输出，每个项目一行，包含：项目名（可点击链接）、语言、简介、推荐理由。\n"
+        "开头加一句问候语，控制总字数在 600 字以内。\n\n"
+        f"GitHub Trending 热门项目:\n{json.dumps(trending[:25], ensure_ascii=False)}\n\n"
+        f"近一周新星项目:\n{json.dumps(search_results[:20], ensure_ascii=False)}"
+    )
+
+    return api_call(system_prompt, [{"role": "user", "content": user_content}], max_tokens=1200)
+
+
+def send_push_message(user_id, content):
+    """通过 lark-cli 主动发送消息给用户"""
+    try:
+        result = subprocess.run(
+            ["lark-cli", "im", "+messages-send",
+             "--user-id", user_id,
+             "--markdown", content,
+             "--as", "bot"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode == 0:
+            log("推送发送成功")
+        else:
+            log(f"推送发送失败: {result.stderr[:100]}")
+    except Exception as e:
+        log(f"推送发送异常: {e}")
+
+
+def daily_github_push(push_config):
+    """执行一次每日 GitHub 推送"""
+    user_id = push_config["user_id"]
+    languages = push_config.get("languages", [])
+    max_projects = push_config.get("max_projects", 8)
+
+    log("开始每日 GitHub 推送...")
+
+    # 采集数据
+    log("  采集 GitHub Trending...")
+    trending = fetch_github_trending(languages)
+    log(f"  Trending: {len(trending)} 个项目")
+
+    log("  采集 GitHub 近期热门...")
+    search_results = fetch_github_search()
+    log(f"  Search: {len(search_results)} 个项目")
+
+    if not trending and not search_results:
+        log("  无数据可推送，跳过")
+        return
+
+    # AI 筛选生成内容
+    log("  AI 生成推荐内容...")
+    content = generate_push_content(trending, search_results, max_projects)
+    if not content:
+        log("  AI 生成失败，跳过")
+        return
+
+    log(f"  推荐内容 {len(content)} 字")
+
+    # 发送
+    send_push_message(user_id, content)
+
+
+def schedule_loop(push_config):
+    """定时调度循环（在后台线程运行）"""
+    push_time = push_config.get("time", "09:00")
+    hour, minute = map(int, push_time.split(":"))
+
+    while True:
+        now = datetime.now()
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if now >= target:
+            target += timedelta(days=1)
+
+        wait_seconds = (target - now).total_seconds()
+        log(f"下次推送: {target.strftime('%Y-%m-%d %H:%M')}, "
+            f"等待 {wait_seconds / 3600:.1f} 小时")
+
+        time.sleep(wait_seconds)
+
+        try:
+            daily_github_push(push_config)
+        except Exception as e:
+            log(f"每日推送失败: {e}")
+
+
+# ============================================================
 # 主循环
 # ============================================================
 
@@ -687,6 +868,16 @@ def main():
 
     log("清理过期记忆...")
     memory.cleanup()
+
+    # 启动每日推送调度
+    if SKILLS_FILE.exists():
+        with open(SKILLS_FILE) as f:
+            push_config = json.load(f).get("daily_push", {})
+        if push_config.get("enabled") and push_config.get("user_id"):
+            t = threading.Thread(target=schedule_loop, args=(push_config,), daemon=True)
+            t.start()
+        else:
+            log("每日推送未启用（在 skills.json 中配置 daily_push）")
 
     log("监听消息中... 按 Ctrl+C 停止")
 
